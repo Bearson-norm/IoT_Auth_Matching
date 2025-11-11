@@ -5,7 +5,7 @@
 
 const https = require('https');
 const http = require('http');
-const config = require('./config');
+const config = require('../config');
 
 class WarehouseService {
     constructor(baseURL = null, username = null, password = null) {

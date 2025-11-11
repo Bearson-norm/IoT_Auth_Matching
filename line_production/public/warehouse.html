@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Warehouse Input - Production Relay</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="logo-container">
+                <img src="logo.png" alt="Logo" class="logo-img">
+            </div>
+            <div class="header-content">
+                <h1>📦 Warehouse Input</h1>
+                <p class="subtitle">Input Roll Number dan Authenticity ke Produksi</p>
+                <div class="status-bar">
+                    <a href="index.html" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 5px 15px; font-size: 14px;">
+                        ← Kembali ke Halaman Utama
+                    </a>
+                </div>
+            </div>
+        </header>
+
+        <main>
+            <div class="warehouse-form-section">
+                <h2>Input Data Warehouse</h2>
+                <form id="warehouseForm" onsubmit="submitWarehouseInput(event)">
+                    <div class="form-group">
+                        <label for="warehouseMO">Pilih MO *</label>
+                        <select id="warehouseMO" name="mo_number" required onchange="onWarehouseMOSelect()">
+                            <option value="">-- Pilih MO --</option>
+                        </select>
+                        <small>Pilih MO dari daftar yang tersedia (3 hari terakhir)</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="warehouseRoll">Nomor Roll *</label>
+                        <input type="text" id="warehouseRoll" name="roll_number" required 
+                               placeholder="Masukkan nomor roll">
+                    </div>
+                    <div class="form-group">
+                        <label for="warehouseAuth">Angka Authenticity *</label>
+                        <input type="text" id="warehouseAuth" name="authenticity_number" required 
+                               placeholder="Masukkan angka authenticity awal">
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="btn btn-secondary" onclick="resetForm()">Reset</button>
+                        <button type="submit" class="btn btn-primary">Kirim</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="warehouse-history-section">
+                <h2>Riwayat Input Warehouse</h2>
+                <div id="warehouseHistoryContent" class="warehouse-history-content">
+                    <div class="loading">Memuat riwayat...</div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="toast"></div>
+
+    <script src="app.js"></script>
+    <script>
+        // Global variables
+        let moList = [];
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            loadMOList();
+            loadWarehouseHistory();
+        });
+
+        // Load MO List
+        async function loadMOList() {
+            try {
+                const response = await fetch('/api/mo/list');
+                const result = await response.json();
+                
+                if (result.success) {
+                    moList = result.data || [];
+                    populateWarehouseMOSelect();
+                }
+            } catch (error) {
+                console.error('Error loading MO list:', error);
+            }
+        }
+
+        // Populate Warehouse MO Select
+        function populateWarehouseMOSelect() {
+            const select = document.getElementById('warehouseMO');
+            if (!select) return;
+
+            const currentValue = select.value;
+            select.innerHTML = '<option value="">-- Pilih MO --</option>';
+            moList.forEach(mo => {
+                const option = document.createElement('option');
+                option.value = mo.mo_number;
+                option.textContent = `${mo.mo_number} - ${mo.sku_name || ''} (${mo.status})`;
+                select.appendChild(option);
+            });
+            if (currentValue) select.value = currentValue;
+        }
+
+        // Handle MO selection
+        function onWarehouseMOSelect() {
+            // Can add auto-fill logic here if needed
+        }
+
+        // Submit Warehouse Input
+        async function submitWarehouseInput(event) {
+            event.preventDefault();
+            
+            const formData = new FormData(event.target);
+            const data = {
+                mo_number: formData.get('mo_number'),
+                roll_number: formData.get('roll_number'),
+                authenticity_number: formData.get('authenticity_number')
+            };
+
+            try {
+                const response = await fetch('/api/warehouse/input', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    showToast('Data warehouse berhasil dikirim!', 'success');
+                    resetForm();
+                    loadWarehouseHistory();
+                } else {
+                    showToast('Error: ' + result.error, 'error');
+                }
+            } catch (error) {
+                showToast('Error: ' + error.message, 'error');
+            }
+        }
+
+        // Reset Form
+        function resetForm() {
+            document.getElementById('warehouseForm').reset();
+        }
+
+        // Load Warehouse History
+        async function loadWarehouseHistory() {
+            try {
+                // Note: This endpoint needs to be created in server.js
+                // For now, we'll use a placeholder
+                const response = await fetch('/api/warehouse/inputs?limit=50');
+                const result = await response.json();
+                
+                if (result.success) {
+                    renderWarehouseHistory(result.data || []);
+                } else {
+                    document.getElementById('warehouseHistoryContent').innerHTML = 
+                        '<div class="empty">Tidak ada riwayat</div>';
+                }
+            } catch (error) {
+                console.error('Error loading warehouse history:', error);
+                document.getElementById('warehouseHistoryContent').innerHTML = 
+                    '<div class="empty">Tidak ada riwayat</div>';
+            }
+        }
+
+        // Render Warehouse History
+        function renderWarehouseHistory(history) {
+            const content = document.getElementById('warehouseHistoryContent');
+            
+            if (!history || history.length === 0) {
+                content.innerHTML = '<div class="empty">Tidak ada riwayat input</div>';
+                return;
+            }
+
+            const html = `
+                <table class="warehouse-history-table">
+                    <thead>
+                        <tr>
+                            <th>Waktu</th>
+                            <th>MO Number</th>
+                            <th>Roll Number</th>
+                            <th>Authenticity</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${history.map(item => {
+                            const time = formatLocalTime(item.created_at);
+                            return `
+                                <tr>
+                                    <td>${time}</td>
+                                    <td>${item.mo_number}</td>
+                                    <td>${item.roll_number}</td>
+                                    <td>${item.authenticity_number}</td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            `;
+
+            content.innerHTML = html;
+        }
+
+        // Toast Notification
+        function showToast(message, type = 'info') {
+            const toast = document.getElementById('toast');
+            if (toast) {
+                toast.textContent = message;
+                toast.className = `toast ${type} show`;
+                
+                setTimeout(() => {
+                    toast.classList.remove('show');
+                }, 3000);
+            }
+        }
+    </script>
+</body>
+</html>
+

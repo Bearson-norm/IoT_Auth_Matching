@@ -72,6 +72,47 @@ class Database {
                     status TEXT NOT NULL,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 );
+
+                CREATE TABLE IF NOT EXISTS mo_cache (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    mo_number TEXT NOT NULL UNIQUE,
+                    sku_name TEXT,
+                    quantity_target INTEGER,
+                    production_line TEXT,
+                    status TEXT NOT NULL DEFAULT 'idle',
+                    delivery_date DATE,
+                    vendor_name TEXT,
+                    authenticity_start TEXT,
+                    authenticity_end TEXT,
+                    source TEXT,
+                    last_updated DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS production_instances (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    instance_type TEXT NOT NULL,
+                    mo_number TEXT NOT NULL,
+                    sku_name TEXT,
+                    production_leader TEXT,
+                    authenticity_first TEXT,
+                    authenticity_last TEXT,
+                    authenticity_initial TEXT,
+                    roll_number INTEGER,
+                    quantity_target INTEGER,
+                    previous_mo_number TEXT,
+                    previous_sku_name TEXT,
+                    production_line TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS warehouse_input (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    mo_number TEXT NOT NULL,
+                    roll_number TEXT NOT NULL,
+                    authenticity_number TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
             `;
 
             this.db.exec(createTablesSQL, (err) => {
@@ -82,13 +123,48 @@ class Database {
                     console.log('Database tables initialized');
                     // Run migration to add missing columns if table already exists
                     this.migrateChangeoverTable().then(() => {
-                        resolve();
+                        // Create indexes for better performance
+                        this.createIndexes().then(() => {
+                            resolve();
+                        }).catch((indexErr) => {
+                            console.warn('Index creation warning:', indexErr.message);
+                            resolve();
+                        });
                     }).catch((migrateErr) => {
                         console.warn('Migration warning:', migrateErr.message);
                         // Continue even if migration fails
                         resolve();
                     });
                 }
+            });
+        });
+    }
+
+    // Create indexes for better query performance
+    createIndexes() {
+        return new Promise((resolve, reject) => {
+            const indexes = [
+                'CREATE INDEX IF NOT EXISTS idx_mo_cache_mo_number ON mo_cache(mo_number)',
+                'CREATE INDEX IF NOT EXISTS idx_mo_cache_status ON mo_cache(status)',
+                'CREATE INDEX IF NOT EXISTS idx_mo_cache_delivery_date ON mo_cache(delivery_date)',
+                'CREATE INDEX IF NOT EXISTS idx_mo_cache_last_updated ON mo_cache(last_updated)',
+                'CREATE INDEX IF NOT EXISTS idx_production_instances_mo_number ON production_instances(mo_number)',
+                'CREATE INDEX IF NOT EXISTS idx_production_instances_type ON production_instances(instance_type)',
+                'CREATE INDEX IF NOT EXISTS idx_production_instances_created_at ON production_instances(created_at)',
+                'CREATE INDEX IF NOT EXISTS idx_warehouse_input_mo_number ON warehouse_input(mo_number)'
+            ];
+
+            let completed = 0;
+            indexes.forEach(sql => {
+                this.db.run(sql, (err) => {
+                    if (err && !err.message.includes('already exists')) {
+                        console.warn('Index creation warning:', err.message);
+                    }
+                    completed++;
+                    if (completed === indexes.length) {
+                        resolve();
+                    }
+                });
             });
         });
     }
@@ -730,6 +806,224 @@ class Database {
                         resolve(result);
                     });
                 });
+            });
+        });
+    }
+
+    // ============================================
+    // MO Cache Methods
+    // ============================================
+
+    // Upsert MO to cache
+    upsertMOCache(moData) {
+        return new Promise((resolve, reject) => {
+            const localTime = this.getLocalTimeString();
+            const sql = `INSERT OR REPLACE INTO mo_cache 
+                (mo_number, sku_name, quantity_target, production_line, status, delivery_date, 
+                 vendor_name, authenticity_start, authenticity_end, source, last_updated) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+            
+            this.db.run(sql, [
+                moData.mo_number,
+                moData.sku_name || null,
+                moData.quantity_target || null,
+                moData.production_line || null,
+                moData.status || 'idle',
+                moData.delivery_date || null,
+                moData.vendor_name || null,
+                moData.authenticity_start || null,
+                moData.authenticity_end || null,
+                moData.source || null,
+                localTime
+            ], function(err) {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve({ id: this.lastID, ...moData, last_updated: localTime });
+                }
+            });
+        });
+    }
+
+    // Get MOs within 3 days window (yesterday, today, tomorrow)
+    getMOList3Days() {
+        return new Promise((resolve, reject) => {
+            const today = new Date();
+            const yesterday = new Date(today);
+            yesterday.setDate(yesterday.getDate() - 1);
+            const tomorrow = new Date(today);
+            tomorrow.setDate(tomorrow.getDate() + 1);
+
+            const dateStr = (date) => date.toISOString().split('T')[0];
+            const yesterdayStr = dateStr(yesterday);
+            const todayStr = dateStr(today);
+            const tomorrowStr = dateStr(tomorrow);
+
+            const sql = `SELECT * FROM mo_cache 
+                WHERE delivery_date IN (?, ?, ?) 
+                   OR (delivery_date IS NULL AND last_updated >= datetime('now', '-3 days'))
+                ORDER BY delivery_date DESC, mo_number ASC`;
+
+            this.db.all(sql, [yesterdayStr, todayStr, tomorrowStr], (err, rows) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(rows || []);
+                }
+            });
+        });
+    }
+
+    // Get ongoing MOs
+    getOngoingMOs() {
+        return new Promise((resolve, reject) => {
+            const sql = `SELECT * FROM mo_cache WHERE status = 'on-going' ORDER BY last_updated DESC`;
+            this.db.all(sql, [], (err, rows) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(rows || []);
+                }
+            });
+        });
+    }
+
+    // Update MO status
+    updateMOStatus(moNumber, status) {
+        return new Promise((resolve, reject) => {
+            const localTime = this.getLocalTimeString();
+            const sql = `UPDATE mo_cache SET status = ?, last_updated = ? WHERE mo_number = ?`;
+            this.db.run(sql, [status, localTime, moNumber], function(err) {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve({ mo_number: moNumber, status: status, updated: this.changes > 0 });
+                }
+            });
+        });
+    }
+
+    // Delete MOs older than 5 days
+    deleteOldMOs() {
+        return new Promise((resolve, reject) => {
+            const sql = `DELETE FROM mo_cache 
+                WHERE last_updated < datetime('now', '-5 days')`;
+            this.db.run(sql, [], function(err) {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve({ deleted: this.changes });
+                }
+            });
+        });
+    }
+
+    // ============================================
+    // Production Instances Methods
+    // ============================================
+
+    // Insert production instance
+    insertProductionInstance(instanceData) {
+        return new Promise((resolve, reject) => {
+            const localTime = this.getLocalTimeString();
+            const sql = `INSERT INTO production_instances 
+                (instance_type, mo_number, sku_name, production_leader, authenticity_first, 
+                 authenticity_last, authenticity_initial, roll_number, quantity_target, 
+                 previous_mo_number, previous_sku_name, production_line, created_at) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+            
+            this.db.run(sql, [
+                instanceData.instance_type, // 'start', 'changeover', 'end'
+                instanceData.mo_number,
+                instanceData.sku_name || null,
+                instanceData.production_leader || null,
+                instanceData.authenticity_first || null,
+                instanceData.authenticity_last || null,
+                instanceData.authenticity_initial || null,
+                instanceData.roll_number || null,
+                instanceData.quantity_target || null,
+                instanceData.previous_mo_number || null,
+                instanceData.previous_sku_name || null,
+                instanceData.production_line || null,
+                localTime
+            ], function(err) {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve({ id: this.lastID, ...instanceData, created_at: localTime });
+                }
+            });
+        });
+    }
+
+    // Get production instances
+    getProductionInstances(limit = 100) {
+        return new Promise((resolve, reject) => {
+            const sql = `SELECT * FROM production_instances 
+                ORDER BY created_at DESC LIMIT ?`;
+            this.db.all(sql, [limit], (err, rows) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(rows || []);
+                }
+            });
+        });
+    }
+
+    // Get production instances by MO
+    getProductionInstancesByMO(moNumber) {
+        return new Promise((resolve, reject) => {
+            const sql = `SELECT * FROM production_instances 
+                WHERE mo_number = ? ORDER BY created_at DESC`;
+            this.db.all(sql, [moNumber], (err, rows) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(rows || []);
+                }
+            });
+        });
+    }
+
+    // ============================================
+    // Warehouse Input Methods
+    // ============================================
+
+    // Insert warehouse input
+    insertWarehouseInput(inputData) {
+        return new Promise((resolve, reject) => {
+            const localTime = this.getLocalTimeString();
+            const sql = `INSERT INTO warehouse_input 
+                (mo_number, roll_number, authenticity_number, created_at) 
+                VALUES (?, ?, ?, ?)`;
+            
+            this.db.run(sql, [
+                inputData.mo_number,
+                inputData.roll_number,
+                inputData.authenticity_number,
+                localTime
+            ], function(err) {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve({ id: this.lastID, ...inputData, created_at: localTime });
+                }
+            });
+        });
+    }
+
+    // Get warehouse inputs
+    getWarehouseInputs(limit = 100) {
+        return new Promise((resolve, reject) => {
+            const sql = `SELECT * FROM warehouse_input 
+                ORDER BY created_at DESC LIMIT ?`;
+            this.db.all(sql, [limit], (err, rows) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(rows || []);
+                }
             });
         });
     }

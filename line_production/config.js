@@ -41,6 +41,9 @@ module.exports = {
         baseURL: process.env.ODOO_API_URL || 'https://foomx.odoo.com',
         sessionId: process.env.ODOO_SESSION_ID || null,
         timeout: parseInt(process.env.ODOO_TIMEOUT) || 30000
+    },
+    externalAPI: {
+        baseURL: process.env.EXTERNAL_API_URL || ''
     }
 };
 

@@ -2,11 +2,14 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const path = require('path');
+const cron = require('node-cron');
 const database = require('./database');
 const postgresql = require('./postgresql');
 const mqttClient = require('./mqttClient');
 const config = require('./config');
 const WarehouseMOService = require('./services/warehouseMOService');
+const MOSyncService = require('./services/moSyncService');
+const APIIntegrationService = require('./services/apiIntegrationService');
 
 const app = express();
 
@@ -19,6 +22,10 @@ app.use(cors());
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Initialize services
+const moSyncService = new MOSyncService();
+const apiIntegrationService = new APIIntegrationService();
 
 // Initialize database and MQTT
 async function initialize() {
@@ -47,6 +54,21 @@ async function initialize() {
             console.warn('MQTT connection failed, continuing without MQTT:', mqttError.message);
             console.warn('Data will still be saved to database but not sent via MQTT');
         }
+
+        // Initial MO sync
+        try {
+            await moSyncService.syncMOs();
+            console.log('Initial MO sync completed');
+        } catch (error) {
+            console.warn('Initial MO sync failed:', error.message);
+        }
+
+        // Start scheduled MO sync (every 10 minutes)
+        cron.schedule('*/10 * * * *', async () => {
+            console.log('[Scheduler] Running MO sync...');
+            await moSyncService.syncMOs();
+        });
+        console.log('MO sync scheduler started (every 10 minutes)');
     } catch (error) {
         console.error('Initialization error:', error);
         process.exit(1);
@@ -55,10 +77,145 @@ async function initialize() {
 
 // API Routes
 
+// Get MO List (3 days window)
+app.get('/api/mo/list', async (req, res) => {
+    try {
+        const moList = await database.getMOList3Days();
+        res.json({
+            success: true,
+            data: moList,
+            total: moList.length
+        });
+    } catch (error) {
+        console.error('Error getting MO list:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
+// Get Ongoing MOs
+app.get('/api/mo/ongoing', async (req, res) => {
+    try {
+        const ongoingMOs = await database.getOngoingMOs();
+        res.json({
+            success: true,
+            data: ongoingMOs,
+            total: ongoingMOs.length
+        });
+    } catch (error) {
+        console.error('Error getting ongoing MOs:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
+// Manual MO Sync
+app.post('/api/mo/sync', async (req, res) => {
+    try {
+        const result = await moSyncService.syncMOs();
+        res.json({
+            success: result.success,
+            message: result.success ? 'MO sync completed' : 'MO sync failed',
+            data: result
+        });
+    } catch (error) {
+        console.error('Error in MO sync:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
+// Get Warehouse Inputs
+app.get('/api/warehouse/inputs', async (req, res) => {
+    try {
+        const limit = parseInt(req.query.limit) || 100;
+        const inputs = await database.getWarehouseInputs(limit);
+        
+        res.json({
+            success: true,
+            data: inputs,
+            total: inputs.length
+        });
+    } catch (error) {
+        console.error('Error getting warehouse inputs:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
+// Warehouse Input
+app.post('/api/warehouse/input', async (req, res) => {
+    try {
+        const { mo_number, roll_number, authenticity_number } = req.body;
+
+        if (!mo_number || !roll_number || !authenticity_number) {
+            return res.status(400).json({
+                success: false,
+                error: 'Missing required fields: mo_number, roll_number, authenticity_number'
+            });
+        }
+
+        const inputData = {
+            mo_number,
+            roll_number,
+            authenticity_number
+        };
+
+        const dbResult = await database.insertWarehouseInput(inputData);
+
+        res.json({
+            success: true,
+            message: 'Warehouse input saved successfully',
+            data: dbResult
+        });
+    } catch (error) {
+        console.error('Error in warehouse input:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
+// Get Production Instances
+app.get('/api/production/instances', async (req, res) => {
+    try {
+        const limit = parseInt(req.query.limit) || 100;
+        const moNumber = req.query.mo_number || null;
+
+        let instances;
+        if (moNumber) {
+            instances = await database.getProductionInstancesByMO(moNumber);
+        } else {
+            instances = await database.getProductionInstances(limit);
+        }
+
+        res.json({
+            success: true,
+            data: instances,
+            total: instances.length
+        });
+    } catch (error) {
+        console.error('Error getting production instances:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
 // Start Production
 app.post('/api/production/start', async (req, res) => {
     try {
-        const { production_leader, mo_number, sku_name, authenticity_first } = req.body;
+        const { production_leader, mo_number, sku_name, authenticity_first, quantity_target, production_line } = req.body;
 
         // Validation
         if (!production_leader || !mo_number || !sku_name || !authenticity_first) {
@@ -73,11 +230,36 @@ app.post('/api/production/start', async (req, res) => {
             mo_number,
             sku_name,
             authenticity_first,
-            roll_number: 1 // Locked at 1 for start production
+            roll_number: 1, // Locked at 1 for start production
+            quantity_target: quantity_target || null,
+            production_line: production_line || null
         };
 
         // Save to database
         const dbResult = await db.insertStartProduction(data);
+
+        // Create production instance
+        try {
+            await database.insertProductionInstance({
+                instance_type: 'start',
+                mo_number: data.mo_number,
+                sku_name: data.sku_name,
+                production_leader: data.production_leader,
+                authenticity_first: data.authenticity_first,
+                roll_number: data.roll_number,
+                quantity_target: data.quantity_target,
+                production_line: data.production_line
+            });
+        } catch (instError) {
+            console.warn('Error creating production instance:', instError.message);
+        }
+
+        // Update MO status to on-going
+        try {
+            await database.updateMOStatus(mo_number, 'on-going');
+        } catch (statusError) {
+            console.warn('Error updating MO status:', statusError.message);
+        }
 
         // Send via MQTT
         let mqttSent = false;
@@ -88,11 +270,21 @@ app.post('/api/production/start', async (req, res) => {
             console.error('MQTT publish failed:', mqttError.message);
         }
 
+        // Send to external API
+        let apiSent = false;
+        try {
+            const apiResult = await apiIntegrationService.sendStartProduction(data);
+            apiSent = apiResult.success;
+        } catch (apiError) {
+            console.error('External API send failed:', apiError.message);
+        }
+
         res.json({
             success: true,
             message: 'Production start data saved successfully',
             data: dbResult,
-            mqtt_sent: mqttSent
+            mqtt_sent: mqttSent,
+            api_sent: apiSent
         });
     } catch (error) {
         console.error('Error in start production:', error);
@@ -109,23 +301,57 @@ app.post('/api/production/end', async (req, res) => {
         const { production_leader, mo_number, sku_name, authenticity_last, roll_number } = req.body;
 
         // Validation
-        if (!production_leader || !mo_number || !sku_name || !authenticity_last || roll_number === undefined) {
+        if (!mo_number || !authenticity_last) {
             return res.status(400).json({
                 success: false,
-                error: 'Missing required fields: production_leader, mo_number, sku_name, authenticity_last, roll_number'
+                error: 'Missing required fields: mo_number, authenticity_last'
             });
         }
 
+        // Get MO info from cache if sku_name not provided
+        let finalSkuName = sku_name;
+        let productionLine = null;
+        if (!finalSkuName) {
+            const moList = await database.getMOList3Days();
+            const moInfo = moList.find(mo => mo.mo_number === mo_number);
+            if (moInfo) {
+                finalSkuName = moInfo.sku_name;
+                productionLine = moInfo.production_line;
+            }
+        }
+
         const data = {
-            production_leader,
+            production_leader: production_leader || 'System',
             mo_number,
-            sku_name,
+            sku_name: finalSkuName || mo_number,
             authenticity_last,
-            roll_number: parseInt(roll_number)
+            roll_number: roll_number ? parseInt(roll_number) : null
         };
 
         // Save to database
         const dbResult = await db.insertEndProduction(data);
+
+        // Create production instance
+        try {
+            await database.insertProductionInstance({
+                instance_type: 'end',
+                mo_number: data.mo_number,
+                sku_name: data.sku_name,
+                production_leader: data.production_leader,
+                authenticity_last: data.authenticity_last,
+                roll_number: data.roll_number,
+                production_line: productionLine
+            });
+        } catch (instError) {
+            console.warn('Error creating production instance:', instError.message);
+        }
+
+        // Update MO status to finished
+        try {
+            await database.updateMOStatus(mo_number, 'finished');
+        } catch (statusError) {
+            console.warn('Error updating MO status:', statusError.message);
+        }
 
         // Generate input_prod_auth for the production date (if PostgreSQL is used)
         if (usePostgreSQL && db.generateInputProdAuth) {
@@ -163,11 +389,21 @@ app.post('/api/production/end', async (req, res) => {
             console.error('MQTT publish failed:', mqttError.message);
         }
 
+        // Send to external API
+        let apiSent = false;
+        try {
+            const apiResult = await apiIntegrationService.sendEndProduction(data);
+            apiSent = apiResult.success;
+        } catch (apiError) {
+            console.error('External API send failed:', apiError.message);
+        }
+
         res.json({
             success: true,
             message: 'Production end data saved successfully',
             data: dbResult,
-            mqtt_sent: mqttSent
+            mqtt_sent: mqttSent,
+            api_sent: apiSent
         });
     } catch (error) {
         console.error('Error in end production:', error);
@@ -242,74 +478,94 @@ app.post('/api/production/changeover', async (req, res) => {
             new_sku_name, 
             authenticity_initial, 
             roll_number,
-            production_leader 
+            production_leader,
+            quantity_target,
+            production_line
         } = req.body;
 
         // Validation
-        if (!previous_mo_number || !new_mo_number || !new_sku_name || 
-            !authenticity_initial || roll_number === undefined) {
+        if (!previous_mo_number || !new_mo_number || !authenticity_initial) {
             return res.status(400).json({
                 success: false,
-                error: 'Missing required fields: previous_mo_number, new_mo_number, new_sku_name, authenticity_initial, roll_number'
+                error: 'Missing required fields: previous_mo_number, new_mo_number, authenticity_initial'
             });
         }
 
-        // Verify previous production exists and get its info
-        const previousInfo = await db.getLastAuthenticityCode(previous_mo_number);
-        if (!previousInfo) {
-            return res.status(400).json({
-                success: false,
-                error: 'Previous MO number not found or production not completed'
-            });
+        // Get previous MO info from cache
+        let previousSkuName = null;
+        let previousProductionLine = null;
+        const moList = await database.getMOList3Days();
+        const previousMO = moList.find(mo => mo.mo_number === previous_mo_number);
+        if (previousMO) {
+            previousSkuName = previousMO.sku_name;
+            previousProductionLine = previousMO.production_line;
         }
 
-        // Get previous SKU name
-        let previousStart = null;
-        if (usePostgreSQL) {
-            const result = await db.query(
-                'SELECT sku_name FROM production_start WHERE mo_number = $1 LIMIT 1',
-                [previous_mo_number]
-            );
-            previousStart = result.rows[0] || null;
-        } else {
-            previousStart = await new Promise((resolve, reject) => {
-                database.db.get(
-                    'SELECT sku_name FROM production_start WHERE mo_number = ? LIMIT 1',
-                    [previous_mo_number],
-                    (err, row) => {
-                        if (err) reject(err);
-                        else resolve(row);
-                    }
-                );
-            });
+        // Get new MO info from cache if sku_name not provided
+        let finalNewSkuName = new_sku_name;
+        let finalQuantityTarget = quantity_target;
+        let finalProductionLine = production_line;
+        const newMO = moList.find(mo => mo.mo_number === new_mo_number);
+        if (newMO) {
+            if (!finalNewSkuName) finalNewSkuName = newMO.sku_name;
+            if (!finalQuantityTarget) finalQuantityTarget = newMO.quantity_target;
+            if (!finalProductionLine) finalProductionLine = newMO.production_line;
         }
 
         const data = {
             previous_mo_number,
             new_mo_number,
-            previous_sku_name: previousStart?.sku_name || null,
-            new_sku_name,
+            previous_sku_name: previousSkuName,
+            new_sku_name: finalNewSkuName || new_mo_number,
             authenticity_initial,
-            roll_number: parseInt(roll_number),
-            production_leader: production_leader || null
+            roll_number: roll_number ? parseInt(roll_number) : 1,
+            production_leader: production_leader || null,
+            quantity_target: finalQuantityTarget,
+            production_line: finalProductionLine
         };
 
         // Save to database
         const dbResult = await db.insertChangeover(data);
 
+        // Create production instance
+        try {
+            await database.insertProductionInstance({
+                instance_type: 'changeover',
+                mo_number: data.new_mo_number,
+                sku_name: data.new_sku_name,
+                production_leader: data.production_leader,
+                authenticity_initial: data.authenticity_initial,
+                roll_number: data.roll_number,
+                quantity_target: data.quantity_target,
+                previous_mo_number: data.previous_mo_number,
+                previous_sku_name: data.previous_sku_name,
+                production_line: data.production_line
+            });
+        } catch (instError) {
+            console.warn('Error creating production instance:', instError.message);
+        }
+
         // Also create a new start production record with the changeover data
         const startProductionData = {
             production_leader: production_leader || 'System',
             mo_number: new_mo_number,
-            sku_name: new_sku_name,
+            sku_name: finalNewSkuName || new_mo_number,
             authenticity_first: authenticity_initial,
-            roll_number: parseInt(roll_number)
+            roll_number: data.roll_number
         };
         
         try {
             await db.insertStartProduction(startProductionData);
         } catch (startError) {
             console.warn('Could not create start production record:', startError.message);
+        }
+
+        // Update MO statuses
+        try {
+            await database.updateMOStatus(previous_mo_number, 'finished');
+            await database.updateMOStatus(new_mo_number, 'on-going');
+        } catch (statusError) {
+            console.warn('Error updating MO statuses:', statusError.message);
         }
 
         // Generate input_prod_auth for the production date (if PostgreSQL is used)
@@ -349,6 +605,15 @@ app.post('/api/production/changeover', async (req, res) => {
             console.error('MQTT publish failed:', mqttError.message);
         }
 
+        // Send to external API
+        let apiSent = false;
+        try {
+            const apiResult = await apiIntegrationService.sendChangeover(data);
+            apiSent = apiResult.success;
+        } catch (apiError) {
+            console.error('External API send failed:', apiError.message);
+        }
+
         res.json({
             success: true,
             message: 'Changeover completed successfully. New production started.',
@@ -356,16 +621,17 @@ app.post('/api/production/changeover', async (req, res) => {
                 changeover: dbResult,
                 new_production: {
                     mo_number: new_mo_number,
-                    sku_name: new_sku_name,
+                    sku_name: finalNewSkuName,
                     authenticity_first: authenticity_initial,
-                    roll_number: parseInt(roll_number)
+                    roll_number: data.roll_number
                 },
                 previous_production: {
                     mo_number: previous_mo_number,
-                    last_authenticity: previousInfo.authenticity_last
+                    sku_name: previousSkuName
                 }
             },
-            mqtt_sent: mqttSent
+            mqtt_sent: mqttSent,
+            api_sent: apiSent
         });
     } catch (error) {
         console.error('Error in changeover:', error);

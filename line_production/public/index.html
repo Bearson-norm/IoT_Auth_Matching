@@ -23,6 +23,22 @@
         </header>
 
         <main>
+            <!-- MO List Section (3 days window) -->
+            <div class="mo-list-section">
+                <div class="section-header">
+                    <h2>📋 Manufacturing Orders (MO)</h2>
+                    <div class="mo-controls">
+                        <button class="btn btn-sm" onclick="loadMOList()" title="Refresh MO List">
+                            🔄 Refresh
+                        </button>
+                        <span class="mo-info">Last updated: <span id="moLastUpdate">-</span></span>
+                    </div>
+                </div>
+                <div id="moListContent" class="mo-list-content">
+                    <div class="loading">Memuat daftar MO...</div>
+                </div>
+            </div>
+
             <div class="action-buttons">
                 <button class="btn btn-primary" onclick="openModal('startModal')">
                     📊 Mulai Produksi
@@ -33,29 +49,17 @@
                 <button class="btn btn-warning" onclick="openModal('changeoverModal')">
                     🔄 Changeover
                 </button>
-                <a href="analisis.html" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center;">
-                    📈 Analisis Produksi
+                <a href="warehouse.html" class="btn btn-info" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center;">
+                    📦 Warehouse Input
                 </a>
             </div>
 
-            <div class="history-section">
-                <h2>📅 Riwayat Produksi</h2>
-                <div class="history-controls">
-                    <button class="tab-btn active" onclick="loadHistoryByDate()" id="byDateBtn">
-                        📅 Per Hari
-                    </button>
-                    <div class="tab-btn-group">
-                        <button class="tab-btn" onclick="showTypeSelector()" id="byTypeBtn">
-                            📋 Per Tipe
-                        </button>
-                        <div id="typeSelector" class="type-selector" style="display: none;">
-                            <button class="type-option" onclick="loadHistoryByType('start')">📊 Start</button>
-                            <button class="type-option" onclick="loadHistoryByType('end')">✅ End</button>
-                            <button class="type-option" onclick="loadHistoryByType('changeover')">🔄 Changeover</button>
-                        </div>
-                    </div>
+            <!-- Production Instances Section -->
+            <div class="instances-section">
+                <h2>📊 Production Instances</h2>
+                <div id="instancesContent" class="instances-content">
+                    <div class="loading">Memuat instances...</div>
                 </div>
-                <div id="historyContent" class="history-content"></div>
             </div>
         </main>
     </div>
@@ -73,25 +77,23 @@
                     <input type="text" id="startLeader" name="production_leader" required>
                 </div>
                 <div class="form-group">
-                    <label for="startMO">Nomor MO *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="startMO" name="mo_number" required 
-                               autocomplete="off" 
-                               placeholder="Cari atau pilih MO..."
-                               oninput="searchMO('startMO', 'startSKU', 'startAuth')">
-                        <div id="startMOSuggestions" class="suggestions-dropdown" style="display: none;"></div>
-                    </div>
-                    <small>Mulai ketik untuk mencari MO dari warehouse</small>
-                    <button type="button" class="btn btn-sm" onclick="loadMOList('startMO', 'startSKU', 'startAuth')" 
-                            style="margin-top: 5px; padding: 5px 10px; font-size: 12px;">
-                        🔄 Refresh MO List
-                    </button>
+                    <label for="startMO">Pilih MO *</label>
+                    <select id="startMO" name="mo_number" required onchange="onMOSelect('startMO', 'startSKU', 'startQuantity', 'startAuth')">
+                        <option value="">-- Pilih MO --</option>
+                    </select>
+                    <small>Pilih MO dari daftar yang tersedia (3 hari terakhir)</small>
                 </div>
                 <div class="form-group">
                     <label for="startSKU">Nama SKU *</label>
                     <input type="text" id="startSKU" name="sku_name" required readonly 
                            style="background-color: #f5f5f5;">
                     <small>SKU akan terisi otomatis setelah memilih MO</small>
+                </div>
+                <div class="form-group">
+                    <label for="startQuantity">Quantity Target</label>
+                    <input type="number" id="startQuantity" name="quantity_target" readonly 
+                           style="background-color: #f5f5f5;">
+                    <small>Quantity target akan terisi otomatis setelah memilih MO</small>
                 </div>
                 <div class="form-group">
                     <label for="startAuth">Angka Authenticity Pertama *</label>
@@ -119,27 +121,19 @@
             </div>
             <form id="endForm" onsubmit="submitEndProduction(event)">
                 <div class="form-group">
-                    <label for="endLeader">Nama Production Leader *</label>
-                    <input type="text" id="endLeader" name="production_leader" required>
+                    <label for="endLeader">Nama Production Leader</label>
+                    <input type="text" id="endLeader" name="production_leader">
                 </div>
                 <div class="form-group">
-                    <label for="endMO">Nomor MO *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="endMO" name="mo_number" required 
-                               autocomplete="off" 
-                               placeholder="Cari atau pilih MO..."
-                               oninput="searchMO('endMO', 'endSKU', null)">
-                        <div id="endMOSuggestions" class="suggestions-dropdown" style="display: none;"></div>
-                    </div>
-                    <small>Mulai ketik untuk mencari MO dari warehouse</small>
-                    <button type="button" class="btn btn-sm" onclick="loadMOList('endMO', 'endSKU', null)" 
-                            style="margin-top: 5px; padding: 5px 10px; font-size: 12px;">
-                        🔄 Refresh MO List
-                    </button>
+                    <label for="endMO">Pilih MO yang Sedang Berjalan *</label>
+                    <select id="endMO" name="mo_number" required onchange="onEndMOSelect('endMO', 'endSKU')">
+                        <option value="">-- Pilih MO yang Sedang Berjalan --</option>
+                    </select>
+                    <small>Hanya menampilkan MO dengan status on-going</small>
                 </div>
                 <div class="form-group">
-                    <label for="endSKU">Nama SKU *</label>
-                    <input type="text" id="endSKU" name="sku_name" required readonly 
+                    <label for="endSKU">Nama SKU</label>
+                    <input type="text" id="endSKU" name="sku_name" readonly 
                            style="background-color: #f5f5f5;">
                     <small>SKU akan terisi otomatis setelah memilih MO</small>
                 </div>
@@ -148,9 +142,9 @@
                     <input type="text" id="endAuth" name="authenticity_last" required>
                 </div>
                 <div class="form-group">
-                    <label for="endRoll">Roll Number Tidak Digunakan *</label>
-                    <input type="number" id="endRoll" name="roll_number" required min="1">
-                    <small>Masukkan angka roll yang tidak digunakan oleh produksi</small>
+                    <label for="endRoll">Roll Number Tidak Digunakan</label>
+                    <input type="number" id="endRoll" name="roll_number" min="1">
+                    <small>Masukkan angka roll yang tidak digunakan oleh produksi (opsional)</small>
                 </div>
                 <div class="form-actions">
                     <button type="button" class="btn btn-secondary" onclick="closeModal('endModal')">Batal</button>
@@ -169,11 +163,11 @@
             </div>
             <form id="changeoverForm" onsubmit="submitChangeover(event)">
                 <div class="form-group">
-                    <label for="changeoverPreviousMO">Pilih MO Number Sebelumnya *</label>
+                    <label for="changeoverPreviousMO">Pilih MO yang Sedang Berjalan *</label>
                     <select id="changeoverPreviousMO" name="previous_mo_number" required onchange="loadPreviousProductionInfo()">
-                        <option value="">-- Pilih MO Number --</option>
+                        <option value="">-- Pilih MO yang Sedang Berjalan --</option>
                     </select>
-                    <small>Pilih produksi sebelumnya yang sudah selesai</small>
+                    <small>Otomatis mengambil MO dengan status on-going</small>
                 </div>
                 <div class="form-group" id="previousInfoGroup" style="display: none;">
                     <div class="info-box">
@@ -186,14 +180,23 @@
                     <input type="text" id="changeoverLeader" name="production_leader">
                 </div>
                 <div class="form-group">
-                    <label for="changeoverNewMO">Nomor MO Baru *</label>
-                    <input type="text" id="changeoverNewMO" name="new_mo_number" required>
-                    <small>MO number untuk produksi baru (harus berbeda dari sebelumnya)</small>
+                    <label for="changeoverNewMO">Pilih MO Baru *</label>
+                    <select id="changeoverNewMO" name="new_mo_number" required onchange="onChangeoverNewMOSelect('changeoverNewMO', 'changeoverNewSKU', 'changeoverQuantity')">
+                        <option value="">-- Pilih MO Baru --</option>
+                    </select>
+                    <small>Pilih MO berikutnya dari daftar yang tersedia</small>
                 </div>
                 <div class="form-group">
                     <label for="changeoverNewSKU">Nama SKU Baru *</label>
-                    <input type="text" id="changeoverNewSKU" name="new_sku_name" required>
-                    <small>SKU untuk produksi baru</small>
+                    <input type="text" id="changeoverNewSKU" name="new_sku_name" required readonly 
+                           style="background-color: #f5f5f5;">
+                    <small>SKU akan terisi otomatis setelah memilih MO</small>
+                </div>
+                <div class="form-group">
+                    <label for="changeoverQuantity">Quantity Target</label>
+                    <input type="number" id="changeoverQuantity" name="quantity_target" readonly 
+                           style="background-color: #f5f5f5;">
+                    <small>Quantity target akan terisi otomatis setelah memilih MO</small>
                 </div>
                 <div class="form-group">
                     <label for="changeoverAuth">Authenticity Awal yang Akan Digunakan *</label>

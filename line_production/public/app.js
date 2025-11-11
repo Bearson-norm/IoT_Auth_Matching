@@ -1,6 +1,3 @@
-// Global variables
-let currentHistoryType = 'start';
-
 // Global variables for changeover
 let completedProductions = [];
 let selectedPreviousMO = null;
@@ -9,12 +6,19 @@ let selectedPreviousMO = null;
 let moSearchTimeout = null;
 let currentMOSuggestions = [];
 
+// Global variables for MO list
+let moList = [];
+let ongoingMOs = [];
+
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
     checkHealth();
-    loadHistoryByDate(); // Load history by date by default
+    loadMOList(); // Load MO list
+    loadOngoingMOs(); // Load ongoing MOs
+    loadProductionInstances(); // Load production instances
     loadCompletedProductions(); // Load completed productions for changeover
     setInterval(checkHealth, 30000); // Check health every 30 seconds
+    setInterval(loadMOList, 600000); // Refresh MO list every 10 minutes
 });
 
 // Health Check
@@ -52,6 +56,316 @@ async function checkHealth() {
     }
 }
 
+// Load MO List (3 days window)
+async function loadMOList() {
+    try {
+        const response = await fetch('/api/mo/list');
+        const result = await response.json();
+        
+        if (result.success) {
+            moList = result.data || [];
+            renderMOList(moList);
+            populateMOSelects();
+            document.getElementById('moLastUpdate').textContent = new Date().toLocaleTimeString('id-ID');
+        } else {
+            document.getElementById('moListContent').innerHTML = 
+                '<div class="error">Error: ' + (result.error || 'Failed to load MO list') + '</div>';
+        }
+    } catch (error) {
+        console.error('Error loading MO list:', error);
+        document.getElementById('moListContent').innerHTML = 
+            '<div class="error">Error: ' + error.message + '</div>';
+    }
+}
+
+// Render MO List
+function renderMOList(mos) {
+    const content = document.getElementById('moListContent');
+    
+    if (!mos || mos.length === 0) {
+        content.innerHTML = '<div class="empty">Tidak ada MO ditemukan</div>';
+        return;
+    }
+
+    // Group by status
+    const byStatus = {
+        'on-going': mos.filter(mo => mo.status === 'on-going'),
+        'idle': mos.filter(mo => mo.status === 'idle'),
+        'finished': mos.filter(mo => mo.status === 'finished')
+    };
+
+    let html = '<div class="mo-list-grid">';
+    
+    // On-going MOs
+    if (byStatus['on-going'].length > 0) {
+        html += '<div class="mo-status-group"><h3>🟢 On-Going</h3>';
+        byStatus['on-going'].forEach(mo => {
+            html += renderMOCard(mo);
+        });
+        html += '</div>';
+    }
+
+    // Idle MOs
+    if (byStatus['idle'].length > 0) {
+        html += '<div class="mo-status-group"><h3>⚪ Idle</h3>';
+        byStatus['idle'].forEach(mo => {
+            html += renderMOCard(mo);
+        });
+        html += '</div>';
+    }
+
+    // Finished MOs
+    if (byStatus['finished'].length > 0) {
+        html += '<div class="mo-status-group"><h3>✅ Finished</h3>';
+        byStatus['finished'].forEach(mo => {
+            html += renderMOCard(mo);
+        });
+        html += '</div>';
+    }
+
+    html += '</div>';
+    content.innerHTML = html;
+}
+
+// Render MO Card
+function renderMOCard(mo) {
+    const statusBadge = {
+        'on-going': '<span class="badge badge-success">On-Going</span>',
+        'idle': '<span class="badge badge-secondary">Idle</span>',
+        'finished': '<span class="badge badge-info">Finished</span>'
+    }[mo.status] || '<span class="badge">' + mo.status + '</span>';
+
+    return `
+        <div class="mo-card">
+            <div class="mo-card-header">
+                <strong>${mo.mo_number}</strong>
+                ${statusBadge}
+            </div>
+            <div class="mo-card-body">
+                <p><strong>SKU:</strong> ${mo.sku_name || '-'}</p>
+                <p><strong>Line:</strong> ${mo.production_line || '-'}</p>
+                <p><strong>Target:</strong> ${mo.quantity_target || '-'}</p>
+                <p><strong>Delivery:</strong> ${mo.delivery_date || '-'}</p>
+            </div>
+        </div>
+    `;
+}
+
+// Load Ongoing MOs
+async function loadOngoingMOs() {
+    try {
+        const response = await fetch('/api/mo/ongoing');
+        const result = await response.json();
+        
+        if (result.success) {
+            ongoingMOs = result.data || [];
+            populateOngoingMOSelects();
+        }
+    } catch (error) {
+        console.error('Error loading ongoing MOs:', error);
+    }
+}
+
+// Populate MO selects in forms
+function populateMOSelects() {
+    // Start production MO select
+    const startMOSelect = document.getElementById('startMO');
+    if (startMOSelect) {
+        const currentValue = startMOSelect.value;
+        startMOSelect.innerHTML = '<option value="">-- Pilih MO --</option>';
+        moList.forEach(mo => {
+            const option = document.createElement('option');
+            option.value = mo.mo_number;
+            option.textContent = `${mo.mo_number} - ${mo.sku_name || ''} (${mo.status})`;
+            option.dataset.sku = mo.sku_name || '';
+            option.dataset.quantity = mo.quantity_target || '';
+            option.dataset.productionLine = mo.production_line || '';
+            startMOSelect.appendChild(option);
+        });
+        if (currentValue) startMOSelect.value = currentValue;
+    }
+
+    // Changeover new MO select
+    const changeoverNewMOSelect = document.getElementById('changeoverNewMO');
+    if (changeoverNewMOSelect) {
+        const currentValue = changeoverNewMOSelect.value;
+        changeoverNewMOSelect.innerHTML = '<option value="">-- Pilih MO Baru --</option>';
+        moList.forEach(mo => {
+            if (mo.status !== 'finished') {
+                const option = document.createElement('option');
+                option.value = mo.mo_number;
+                option.textContent = `${mo.mo_number} - ${mo.sku_name || ''} (${mo.status})`;
+                option.dataset.sku = mo.sku_name || '';
+                option.dataset.quantity = mo.quantity_target || '';
+                changeoverNewMOSelect.appendChild(option);
+            }
+        });
+        if (currentValue) changeoverNewMOSelect.value = currentValue;
+    }
+}
+
+// Populate ongoing MO selects
+function populateOngoingMOSelects() {
+    // End production MO select
+    const endMOSelect = document.getElementById('endMO');
+    if (endMOSelect) {
+        const currentValue = endMOSelect.value;
+        endMOSelect.innerHTML = '<option value="">-- Pilih MO yang Sedang Berjalan --</option>';
+        ongoingMOs.forEach(mo => {
+            const option = document.createElement('option');
+            option.value = mo.mo_number;
+            option.textContent = `${mo.mo_number} - ${mo.sku_name || ''}`;
+            option.dataset.sku = mo.sku_name || '';
+            endMOSelect.appendChild(option);
+        });
+        if (currentValue) endMOSelect.value = currentValue;
+    }
+
+    // Changeover previous MO select
+    const changeoverPreviousMOSelect = document.getElementById('changeoverPreviousMO');
+    if (changeoverPreviousMOSelect) {
+        const currentValue = changeoverPreviousMOSelect.value;
+        changeoverPreviousMOSelect.innerHTML = '<option value="">-- Pilih MO yang Sedang Berjalan --</option>';
+        ongoingMOs.forEach(mo => {
+            const option = document.createElement('option');
+            option.value = mo.mo_number;
+            option.textContent = `${mo.mo_number} - ${mo.sku_name || ''}`;
+            option.dataset.sku = mo.sku_name || '';
+            changeoverPreviousMOSelect.appendChild(option);
+        });
+        if (currentValue) changeoverPreviousMOSelect.value = currentValue;
+    }
+}
+
+// Handle MO selection in start production
+function onMOSelect(moSelectId, skuInputId, quantityInputId, authInputId) {
+    const select = document.getElementById(moSelectId);
+    const skuInput = document.getElementById(skuInputId);
+    const quantityInput = document.getElementById(quantityInputId);
+    const authInput = authInputId ? document.getElementById(authInputId) : null;
+
+    if (!select || !skuInput) return;
+
+    const selectedOption = select.options[select.selectedIndex];
+    if (selectedOption && selectedOption.value) {
+        skuInput.value = selectedOption.dataset.sku || '';
+        if (quantityInput) {
+            quantityInput.value = selectedOption.dataset.quantity || '';
+        }
+    } else {
+        skuInput.value = '';
+        if (quantityInput) quantityInput.value = '';
+    }
+}
+
+// Handle MO selection in end production
+function onEndMOSelect(moSelectId, skuInputId) {
+    const select = document.getElementById(moSelectId);
+    const skuInput = document.getElementById(skuInputId);
+
+    if (!select || !skuInput) return;
+
+    const selectedOption = select.options[select.selectedIndex];
+    if (selectedOption && selectedOption.value) {
+        skuInput.value = selectedOption.dataset.sku || '';
+    } else {
+        skuInput.value = '';
+    }
+}
+
+// Handle new MO selection in changeover
+function onChangeoverNewMOSelect(moSelectId, skuInputId, quantityInputId) {
+    const select = document.getElementById(moSelectId);
+    const skuInput = document.getElementById(skuInputId);
+    const quantityInput = document.getElementById(quantityInputId);
+
+    if (!select || !skuInput) return;
+
+    const selectedOption = select.options[select.selectedIndex];
+    if (selectedOption && selectedOption.value) {
+        skuInput.value = selectedOption.dataset.sku || '';
+        if (quantityInput) {
+            quantityInput.value = selectedOption.dataset.quantity || '';
+        }
+    } else {
+        skuInput.value = '';
+        if (quantityInput) quantityInput.value = '';
+    }
+}
+
+// Load Production Instances
+async function loadProductionInstances() {
+    try {
+        const response = await fetch('/api/production/instances?limit=50');
+        const result = await response.json();
+        
+        if (result.success) {
+            renderProductionInstances(result.data || []);
+        }
+    } catch (error) {
+        console.error('Error loading production instances:', error);
+        document.getElementById('instancesContent').innerHTML = 
+            '<div class="error">Error: ' + error.message + '</div>';
+    }
+}
+
+// Render Production Instances
+function renderProductionInstances(instances) {
+    const content = document.getElementById('instancesContent');
+    
+    if (!instances || instances.length === 0) {
+        content.innerHTML = '<div class="empty">Tidak ada production instances</div>';
+        return;
+    }
+
+    const html = `
+        <table class="instances-table">
+            <thead>
+                <tr>
+                    <th>Waktu</th>
+                    <th>Tipe</th>
+                    <th>MO Number</th>
+                    <th>SKU</th>
+                    <th>Leader</th>
+                    <th>Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${instances.map(inst => {
+                    const time = formatLocalTime(inst.created_at);
+                    const typeBadge = {
+                        'start': '<span class="badge badge-primary">START</span>',
+                        'changeover': '<span class="badge badge-warning">CHANGEOVER</span>',
+                        'end': '<span class="badge badge-success">END</span>'
+                    }[inst.instance_type] || inst.instance_type;
+
+                    let details = '';
+                    if (inst.instance_type === 'start') {
+                        details = `Auth First: ${inst.authenticity_first || '-'}, Roll: ${inst.roll_number || '-'}`;
+                    } else if (inst.instance_type === 'changeover') {
+                        details = `From: ${inst.previous_mo_number || '-'}, Auth: ${inst.authenticity_initial || '-'}`;
+                    } else if (inst.instance_type === 'end') {
+                        details = `Auth Last: ${inst.authenticity_last || '-'}`;
+                    }
+
+                    return `
+                        <tr>
+                            <td>${time}</td>
+                            <td>${typeBadge}</td>
+                            <td>${inst.mo_number}</td>
+                            <td>${inst.sku_name || '-'}</td>
+                            <td>${inst.production_leader || '-'}</td>
+                            <td>${details}</td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+
+    content.innerHTML = html;
+}
+
 // Modal Functions
 function openModal(modalId) {
     const modal = document.getElementById(modalId);
@@ -59,9 +373,14 @@ function openModal(modalId) {
         modal.style.display = 'block';
         document.body.style.overflow = 'hidden';
         
-        // Reload completed productions when opening changeover modal
+        // Reload data when opening modals
         if (modalId === 'changeoverModal') {
             loadCompletedProductions();
+            loadOngoingMOs();
+        } else if (modalId === 'startModal') {
+            loadMOList();
+        } else if (modalId === 'endModal') {
+            loadOngoingMOs();
         }
     }
 }
@@ -95,16 +414,6 @@ window.onclick = function(event) {
         event.target.style.display = 'none';
         document.body.style.overflow = 'auto';
     }
-    
-    // Close type selector when clicking outside
-    const typeSelector = document.getElementById('typeSelector');
-    const byTypeBtn = document.getElementById('byTypeBtn');
-    if (typeSelector && byTypeBtn && 
-        !typeSelector.contains(event.target) && 
-        !byTypeBtn.contains(event.target) &&
-        typeSelector.style.display === 'block') {
-        typeSelector.style.display = 'none';
-    }
 }
 
 // Submit Start Production
@@ -112,12 +421,17 @@ async function submitStartProduction(event) {
     event.preventDefault();
     
     const formData = new FormData(event.target);
+    const moSelect = document.getElementById('startMO');
+    const selectedOption = moSelect.options[moSelect.selectedIndex];
+    
     const data = {
         production_leader: formData.get('production_leader'),
         mo_number: formData.get('mo_number'),
         sku_name: formData.get('sku_name'),
         authenticity_first: formData.get('authenticity_first'),
-        roll_number: 1 // Always 1 for start
+        roll_number: 1, // Always 1 for start
+        quantity_target: formData.get('quantity_target') ? parseInt(formData.get('quantity_target')) : null,
+        production_line: selectedOption ? selectedOption.dataset.productionLine : null
     };
 
     try {
@@ -135,13 +449,12 @@ async function submitStartProduction(event) {
             showToast('Data mulai produksi berhasil dikirim!', 'success');
             closeModal('startModal');
             // Add delay to ensure database commit and data propagation
-            // Also add cache-busting parameter to force fresh data
             setTimeout(() => {
-                // Force refresh by adding timestamp to prevent caching
-                const timestamp = new Date().getTime();
-                loadHistoryByDate(); // Refresh history to show new data
+                loadMOList(); // Refresh MO list
+                loadOngoingMOs(); // Refresh ongoing MOs
+                loadProductionInstances(); // Refresh instances
                 loadCompletedProductions(); // Refresh completed productions for changeover dropdown
-            }, 1500); // Increased delay to 1.5 seconds for better reliability
+            }, 1500);
         } else {
             showToast('Error: ' + result.error, 'error');
         }
@@ -156,11 +469,11 @@ async function submitEndProduction(event) {
     
     const formData = new FormData(event.target);
     const data = {
-        production_leader: formData.get('production_leader'),
+        production_leader: formData.get('production_leader') || null,
         mo_number: formData.get('mo_number'),
-        sku_name: formData.get('sku_name'),
+        sku_name: formData.get('sku_name') || null,
         authenticity_last: formData.get('authenticity_last'),
-        roll_number: parseInt(formData.get('roll_number'))
+        roll_number: formData.get('roll_number') ? parseInt(formData.get('roll_number')) : null
     };
 
     try {
@@ -179,8 +492,10 @@ async function submitEndProduction(event) {
             closeModal('endModal');
             // Add delay to ensure database commit and data propagation
             setTimeout(() => {
-                loadHistoryByDate(); // Refresh history to show new data
-            }, 1500); // Increased delay to 1.5 seconds for better reliability
+                loadMOList(); // Refresh MO list
+                loadOngoingMOs(); // Refresh ongoing MOs
+                loadProductionInstances(); // Refresh instances
+            }, 1500);
         } else {
             showToast('Error: ' + result.error, 'error');
         }
@@ -234,6 +549,17 @@ async function loadPreviousProductionInfo() {
     }
     
     selectedPreviousMO = previousMO;
+    
+    // Get MO info from cache
+    const moInfo = ongoingMOs.find(mo => mo.mo_number === previousMO);
+    if (moInfo) {
+        document.getElementById('previousInfo').innerHTML = `
+            <strong>MO:</strong> ${previousMO}<br>
+            <strong>SKU:</strong> ${moInfo.sku_name || '-'}<br>
+            <strong>Line:</strong> ${moInfo.production_line || '-'}
+        `;
+        document.getElementById('previousInfoGroup').style.display = 'block';
+    }
     
     try {
         const response = await fetch(`/api/production/last-authenticity/${previousMO}`);
@@ -368,9 +694,11 @@ async function submitChangeover(event) {
             closeModal('changeoverModal');
             // Add delay to ensure database commit and data propagation
             setTimeout(() => {
-                loadHistoryByDate(); // Refresh history to show new data
+                loadMOList(); // Refresh MO list
+                loadOngoingMOs(); // Refresh ongoing MOs
+                loadProductionInstances(); // Refresh instances
                 loadCompletedProductions(); // Refresh completed productions list
-            }, 1000); // Increased delay to 1 second for better reliability
+            }, 1500);
         } else {
             showToast('Error: ' + (result.error || 'Unknown error'), 'error');
         }
@@ -379,439 +707,7 @@ async function submitChangeover(event) {
     }
 }
 
-// Load History by Date (Card-based)
-async function loadHistoryByDate() {
-    try {
-        // Hide type selector
-        document.getElementById('typeSelector').style.display = 'none';
-        
-        // Update active button
-        document.getElementById('byDateBtn').classList.add('active');
-        document.getElementById('byTypeBtn').classList.remove('active');
-        
-        console.log('[UI] Loading history by date...');
-        // Add cache-busting parameter to ensure fresh data
-        const timestamp = new Date().getTime();
-        const response = await fetch(`/api/history/by-date?limit=30&_t=${timestamp}`);
-        
-        if (!response.ok) {
-            const errorData = await response.json().catch(() => ({ error: 'Unknown error' }));
-            console.error('[UI] API Error:', response.status, errorData);
-            throw new Error(errorData.error || `HTTP ${response.status}`);
-        }
-        
-        const result = await response.json();
-        console.log('[UI] History data received:', result);
-        
-        const historyContent = document.getElementById('historyContent');
-        
-        if (result.success && result.data && result.data.length > 0) {
-            console.log(`[UI] Received ${result.data.length} days of history data`);
-            
-            // Filter to show only last 5 days from today
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            
-            // Process and filter data
-            const processedData = result.data.map(dayData => {
-                // Normalize date to YYYY-MM-DD format
-                let dateStr = dayData.date;
-                if (dateStr.includes('T')) {
-                    dateStr = dateStr.split('T')[0];
-                }
-                const dateMatch = dateStr.match(/^(\d{4}-\d{2}-\d{2})/);
-                if (dateMatch) {
-                    dateStr = dateMatch[1];
-                }
-                
-                const dayDate = new Date(dateStr + 'T00:00:00');
-                dayDate.setHours(0, 0, 0, 0);
-                
-                // Calculate difference in days (can be negative for future dates, positive for past dates)
-                const diffTime = today - dayDate;
-                const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-                
-                // Count total activities for this day
-                const totalActivities = (dayData.start?.length || 0) + (dayData.end?.length || 0) + (dayData.changeover?.length || 0);
-                
-                return {
-                    ...dayData,
-                    normalizedDate: dateStr,
-                    dayDate: dayDate,
-                    diffDays: diffDays,
-                    totalActivities: totalActivities
-                };
-            });
-            
-            console.log(`[UI] Processed ${processedData.length} days. Today: ${today.toISOString().split('T')[0]}`);
-            processedData.forEach(item => {
-                console.log(`[UI] Date: ${item.normalizedDate}, diffDays: ${item.diffDays}, activities: ${item.totalActivities}`);
-            });
-            
-            // Filter to only include days from today to 4 days ago (total 5 days)
-            // Include today (diffDays = 0) and up to 4 days ago (diffDays <= 4)
-            // Also include days with activities even if they're slightly outside the range (to handle timezone issues)
-            // and sort by date descending (newest first)
-            const filteredData = processedData
-                .filter(item => {
-                    // Include if within 5 days range (today to 4 days ago)
-                    // diffDays: 0 = today, 1 = yesterday, 2 = 2 days ago, etc.
-                    // We want: 0, 1, 2, 3, 4 (total 5 days)
-                    const withinRange = item.diffDays >= 0 && item.diffDays <= 4;
-                    
-                    // Also include days with activities that are close to the range (buffer for timezone issues)
-                    // This ensures we don't miss any days that should be visible
-                    const hasActivities = item.totalActivities > 0;
-                    const nearRange = hasActivities && item.diffDays >= -1 && item.diffDays <= 5;
-                    
-                    const include = withinRange || nearRange;
-                    
-                    if (!include) {
-                        console.log(`[UI] Excluding date ${item.normalizedDate} (diffDays: ${item.diffDays}, activities: ${item.totalActivities})`);
-                    } else {
-                        console.log(`[UI] Including date ${item.normalizedDate} (diffDays: ${item.diffDays}, activities: ${item.totalActivities})`);
-                    }
-                    return include;
-                })
-                .sort((a, b) => b.dayDate - a.dayDate); // Sort descending (newest first)
-            
-            // Take top 5 days, but prioritize days with activities
-            // If we have more than 5 days, keep the most recent ones that have activities
-            const topDays = filteredData.slice(0, 5);
-            
-            console.log(`[UI] Filtered to ${filteredData.length} days, showing top ${topDays.length} days (showing last 5 days including today)`);
-            
-            if (topDays.length === 0) {
-                historyContent.innerHTML = '<div class="empty-history">Belum ada riwayat produksi dalam 5 hari terakhir</div>';
-                return;
-            }
-            
-            historyContent.innerHTML = topDays.map(dayData => {
-                // Use normalized date from processed data
-                const dateStr = dayData.normalizedDate || dayData.date;
-                const date = dayData.dayDate || new Date(dateStr + 'T00:00:00');
-                const formattedDateStr = date.toLocaleDateString('id-ID', { 
-                    weekday: 'long', 
-                    year: 'numeric', 
-                    month: 'long', 
-                    day: 'numeric'
-                });
-                
-                // Helper function to get timestamp for sorting
-                const getTimestamp = (item) => {
-                    const ts = item.created_at || item.timestamp;
-                    return ts ? new Date(ts).getTime() : 0;
-                };
-                
-                // Sort all activities by time (newest first)
-                const allActivities = [];
-                
-                // Add start activities
-                if (dayData.start && dayData.start.length > 0) {
-                    dayData.start.forEach(item => {
-                        allActivities.push({ ...item, type: 'start' });
-                    });
-                }
-                
-                // Add changeover activities
-                if (dayData.changeover && dayData.changeover.length > 0) {
-                    dayData.changeover.forEach(item => {
-                        allActivities.push({ ...item, type: 'changeover' });
-                    });
-                }
-                
-                // Add end activities
-                if (dayData.end && dayData.end.length > 0) {
-                    dayData.end.forEach(item => {
-                        allActivities.push({ ...item, type: 'end' });
-                    });
-                }
-                
-                // Sort all activities by time (newest first)
-                allActivities.sort((a, b) => getTimestamp(b) - getTimestamp(a));
-                
-                const totalActivities = allActivities.length;
-                
-                // Group activities by type for display
-                const startActivities = allActivities.filter(a => a.type === 'start');
-                const changeoverActivities = allActivities.filter(a => a.type === 'changeover');
-                const endActivities = allActivities.filter(a => a.type === 'end');
-                
-                let activitiesHtml = '';
-                
-                // Start Productions (sorted by time)
-                if (startActivities.length > 0) {
-                    activitiesHtml += `
-                        <div class="activity-group">
-                            <h4 class="activity-group-title">📊 Mulai Produksi (${startActivities.length})</h4>
-                            ${startActivities.map(item => {
-                                const time = formatLocalTime(item.created_at || item.timestamp);
-                                return `
-                                    <div class="activity-item activity-start">
-                                        <div class="activity-header">
-                                            <span class="activity-time">${time}</span>
-                                            <span class="activity-badge badge-start">START</span>
-                                        </div>
-                                        <div class="activity-details">
-                                            <p><strong>MO:</strong> ${item.mo_number}</p>
-                                            <p><strong>SKU:</strong> ${item.sku_name}</p>
-                                            <p><strong>Leader:</strong> ${item.production_leader || '-'}</p>
-                                            <p><strong>Auth First:</strong> ${item.authenticity_first}</p>
-                                            <p><strong>Roll:</strong> ${item.roll_number}</p>
-                                        </div>
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
-                    `;
-                }
-                
-                // Changeovers (sorted by time)
-                if (changeoverActivities.length > 0) {
-                    activitiesHtml += `
-                        <div class="activity-group">
-                            <h4 class="activity-group-title">🔄 Changeover (${changeoverActivities.length})</h4>
-                            ${changeoverActivities.map(item => {
-                                const time = formatLocalTime(item.created_at || item.timestamp);
-                                return `
-                                    <div class="activity-item activity-changeover">
-                                        <div class="activity-header">
-                                            <span class="activity-time">${time}</span>
-                                            <span class="activity-badge badge-changeover">CHANGEOVER</span>
-                                        </div>
-                                        <div class="activity-details">
-                                            <p><strong>MO Sebelumnya:</strong> ${item.previous_mo_number || '-'}</p>
-                                            <p><strong>MO Baru:</strong> ${item.new_mo_number || '-'}</p>
-                                            <p><strong>SKU Sebelumnya:</strong> ${item.previous_sku_name || '-'}</p>
-                                            <p><strong>SKU Baru:</strong> ${item.new_sku_name || '-'}</p>
-                                            <p><strong>Auth Initial:</strong> ${item.authenticity_initial}</p>
-                                            <p><strong>Roll:</strong> ${item.roll_number}</p>
-                                            ${item.production_leader ? `<p><strong>Leader:</strong> ${item.production_leader}</p>` : ''}
-                                        </div>
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
-                    `;
-                }
-                
-                // End Productions (sorted by time)
-                if (endActivities.length > 0) {
-                    activitiesHtml += `
-                        <div class="activity-group">
-                            <h4 class="activity-group-title">✅ Akhir Produksi (${endActivities.length})</h4>
-                            ${endActivities.map(item => {
-                                const time = formatLocalTime(item.created_at || item.timestamp);
-                                return `
-                                    <div class="activity-item activity-end">
-                                        <div class="activity-header">
-                                            <span class="activity-time">${time}</span>
-                                            <span class="activity-badge badge-end">END</span>
-                                        </div>
-                                        <div class="activity-details">
-                                            <p><strong>MO:</strong> ${item.mo_number}</p>
-                                            <p><strong>SKU:</strong> ${item.sku_name}</p>
-                                            <p><strong>Leader:</strong> ${item.production_leader || '-'}</p>
-                                            <p><strong>Auth Last:</strong> ${item.authenticity_last}</p>
-                                            <p><strong>Roll (Unused):</strong> ${item.roll_number}</p>
-                                        </div>
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
-                    `;
-                }
-                
-                if (!activitiesHtml) {
-                    activitiesHtml = '<p class="no-activities">Tidak ada aktivitas pada hari ini</p>';
-                }
-                
-                // Get earliest and latest activity time for the day
-                // Time range shows: earliest activity time - latest activity time
-                // IMPORTANT: We need to compare times in the same timezone (WIB) to get correct order
-                let earliestTime = null;
-                let latestTime = null;
-                if (allActivities.length > 0) {
-                    const timestamps = allActivities.map(a => getTimestamp(a)).filter(t => t > 0);
-                    if (timestamps.length > 0) {
-                        const minTimestamp = Math.min(...timestamps);
-                        const maxTimestamp = Math.max(...timestamps);
-                        earliestTime = new Date(minTimestamp);
-                        latestTime = new Date(maxTimestamp);
-                        
-                        // Convert to WIB timezone for comparison
-                        // WIB is UTC+7, so we add 7 hours to get local time
-                        const earliestWIB = new Date(earliestTime.getTime() + (7 * 60 * 60 * 1000));
-                        const latestWIB = new Date(latestTime.getTime() + (7 * 60 * 60 * 1000));
-                        
-                        // Get time components in WIB
-                        const earliestHours = earliestWIB.getUTCHours();
-                        const earliestMinutes = earliestWIB.getUTCMinutes();
-                        const earliestSeconds = earliestWIB.getUTCSeconds();
-                        const latestHours = latestWIB.getUTCHours();
-                        const latestMinutes = latestWIB.getUTCMinutes();
-                        const latestSeconds = latestWIB.getUTCSeconds();
-                        
-                        // Compare times in WIB to ensure correct order
-                        const earliestTimeValue = earliestHours * 3600 + earliestMinutes * 60 + earliestSeconds;
-                        const latestTimeValue = latestHours * 3600 + latestMinutes * 60 + latestSeconds;
-                        
-                        // If times are reversed (earliest > latest in WIB), swap them
-                        if (earliestTimeValue > latestTimeValue) {
-                            [earliestTime, latestTime] = [latestTime, earliestTime];
-                            console.warn(`[UI] Warning: Time range was reversed for ${dateStr} (WIB comparison), swapped`);
-                        }
-                        
-                        // Debug logging
-                        console.log(`[UI] Day ${dateStr}: earliest=${earliestTime.toISOString()} (${formatLocalTime(earliestTime)}), latest=${latestTime.toISOString()} (${formatLocalTime(latestTime)})`);
-                    }
-                }
-                
-                // Format time range: earliest - latest (e.g., "08.00.00 - 17.00.00")
-                // This shows the time span of all activities on this day
-                // IMPORTANT: earliest must come first, then latest
-                let timeRange = '';
-                if (earliestTime && latestTime) {
-                    const earliestFormatted = formatLocalTime(earliestTime);
-                    const latestFormatted = formatLocalTime(latestTime);
-                    
-                    // Final check: ensure earliest time value is less than latest time value
-                    // Compare formatted times (formatLocalTime returns "HH.MM.SS" format)
-                    const earliestParts = earliestFormatted.split('.').map(p => parseInt(p));
-                    const latestParts = latestFormatted.split('.').map(p => parseInt(p));
-                    const earliestSeconds = earliestParts[0] * 3600 + earliestParts[1] * 60 + (earliestParts[2] || 0);
-                    const latestSeconds = latestParts[0] * 3600 + latestParts[1] * 60 + (latestParts[2] || 0);
-                    
-                    if (earliestSeconds <= latestSeconds) {
-                        timeRange = `${earliestFormatted} - ${latestFormatted}`;
-                    } else {
-                        // If reversed, swap them
-                        timeRange = `${latestFormatted} - ${earliestFormatted}`;
-                        console.warn(`[UI] Time range was reversed for ${dateStr} (formatted comparison), corrected`);
-                    }
-                }
-                
-                return `
-                    <div class="history-day-card" onclick="viewDayDetail('${dateStr}')">
-                        <div class="day-card-header">
-                            <div>
-                                <h3 class="day-date">${formattedDateStr}</h3>
-                                ${timeRange ? `<div class="day-time-range">🕐 ${timeRange}</div>` : ''}
-                            </div>
-                            <span class="day-badge">${totalActivities} Aktivitas</span>
-                        </div>
-                        <div class="day-activities">
-                            ${activitiesHtml}
-                        </div>
-                        <div class="card-footer">
-                            <button class="btn-detail" onclick="event.stopPropagation(); viewDayDetail('${dateStr}')">
-                                📋 Lihat Detail
-                            </button>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-        } else {
-            console.log('[UI] No history data found');
-            historyContent.innerHTML = '<div class="empty-history">Belum ada riwayat produksi</div>';
-        }
-    } catch (error) {
-        console.error('[UI] Error loading history by date:', error);
-        const historyContent = document.getElementById('historyContent');
-        historyContent.innerHTML = 
-            `<div class="empty-history">
-                <p>Error memuat riwayat: ${error.message}</p>
-                <p style="font-size: 0.8em; color: #999;">Cek console untuk detail error</p>
-            </div>`;
-    }
-}
-
-// Show type selector
-function showTypeSelector() {
-    const selector = document.getElementById('typeSelector');
-    selector.style.display = selector.style.display === 'none' ? 'block' : 'none';
-}
-
-// Load History by Type (Legacy view)
-async function loadHistoryByType(type) {
-    currentHistoryType = type;
-    
-    // Hide type selector
-    document.getElementById('typeSelector').style.display = 'none';
-    
-    // Update active button
-    document.getElementById('byDateBtn').classList.remove('active');
-    document.getElementById('byTypeBtn').classList.add('active');
-    
-    try {
-        const response = await fetch(`/api/history/${type}?limit=20`);
-        const result = await response.json();
-        
-        const historyContent = document.getElementById('historyContent');
-        
-        if (result.success && result.data.length > 0) {
-            historyContent.innerHTML = result.data.map(item => {
-                const timestamp = new Date(item.timestamp).toLocaleString('id-ID');
-                let content = '';
-                
-                if (type === 'start') {
-                    content = `
-                        <div class="history-item">
-                            <h4>📊 Start Production #${item.id}</h4>
-                            <p><strong>Production Leader:</strong> ${item.production_leader}</p>
-                            <p><strong>MO Number:</strong> ${item.mo_number}</p>
-                            <p><strong>SKU:</strong> ${item.sku_name}</p>
-                            <p><strong>Authenticity First:</strong> ${item.authenticity_first}</p>
-                            <p><strong>Roll Number:</strong> ${item.roll_number}</p>
-                            <p class="timestamp">${timestamp}</p>
-                        </div>
-                    `;
-                } else if (type === 'end') {
-                    content = `
-                        <div class="history-item">
-                            <h4>✅ End Production #${item.id}</h4>
-                            <p><strong>Production Leader:</strong> ${item.production_leader}</p>
-                            <p><strong>MO Number:</strong> ${item.mo_number}</p>
-                            <p><strong>SKU:</strong> ${item.sku_name}</p>
-                            <p><strong>Authenticity Last:</strong> ${item.authenticity_last}</p>
-                            <p><strong>Roll Number (Unused):</strong> ${item.roll_number}</p>
-                            <p class="timestamp">${timestamp}</p>
-                        </div>
-                    `;
-                } else if (type === 'changeover') {
-                    content = `
-                        <div class="history-item">
-                            <h4>🔄 Changeover #${item.id}</h4>
-                            <p><strong>MO Sebelumnya:</strong> ${item.previous_mo_number || item.mo_number || 'N/A'}</p>
-                            <p><strong>MO Baru:</strong> ${item.new_mo_number || item.mo_number || 'N/A'}</p>
-                            <p><strong>SKU Sebelumnya:</strong> ${item.previous_sku_name || 'N/A'}</p>
-                            <p><strong>SKU Baru:</strong> ${item.new_sku_name || item.sku_name || 'N/A'}</p>
-                            <p><strong>Authenticity Initial:</strong> ${item.authenticity_initial}</p>
-                            <p><strong>Roll Number:</strong> ${item.roll_number}</p>
-                            ${item.production_leader ? `<p><strong>Production Leader:</strong> ${item.production_leader}</p>` : ''}
-                            <p class="timestamp">${timestamp}</p>
-                        </div>
-                    `;
-                }
-                
-                return content;
-            }).join('');
-        } else {
-            historyContent.innerHTML = '<div class="empty-history">Belum ada riwayat</div>';
-        }
-    } catch (error) {
-        console.error('Error loading history:', error);
-        document.getElementById('historyContent').innerHTML = 
-            '<div class="empty-history">Error memuat riwayat</div>';
-    }
-}
-
-// Legacy function for backward compatibility
-async function loadHistory(type) {
-    await loadHistoryByType(type);
-}
-
-// Format time to local time (WIB - UTC+7)
+// Format time to local time (WIB - UTC+7) - Used by production instances
 function formatLocalTime(timestamp) {
     if (!timestamp) return '-';
     
@@ -841,15 +737,8 @@ function formatLocalTime(timestamp) {
     });
 }
 
-// View day detail - navigate to detail page
-function viewDayDetail(date) {
-    // Store date in sessionStorage for detail page
-    sessionStorage.setItem('selectedDate', date);
-    // Navigate to detail page
-    window.location.href = `detail.html?date=${date}`;
-}
-
-// Note: Tab buttons are now handled by onclick handlers in HTML
+// Removed: History functions (loadHistoryByDate, loadHistoryByType, showTypeSelector, viewDayDetail)
+// History section has been removed from UI as per requirement
 
 // Toast Notification
 function showToast(message, type = 'info') {
