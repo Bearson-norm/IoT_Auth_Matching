@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analisis Produksi - Production Relay System</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .analisis-container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .analisis-header {
+            background: linear-gradient(135deg, #4a5568 0%, #2d3748 100%);
+            color: white;
+            padding: 30px;
+            border-radius: 12px;
+            margin-bottom: 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .analisis-logo-container {
+            width: 120px;
+            height: 120px;
+            background: rgba(255, 255, 255, 0.15);
+            border: 3px solid rgba(255, 255, 255, 0.4);
+            border-radius: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            backdrop-filter: blur(10px);
+            margin-right: 20px;
+            padding: 2px;
+            box-sizing: border-box;
+        }
+
+        .analisis-logo-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center;
+            border-radius: 10px;
+        }
+
+        .analisis-header-content {
+            flex: 1;
+        }
+
+        .back-button {
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            border: 2px solid white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.3s ease;
+        }
+
+        .back-button:hover {
+            background: white;
+            color: #4a5568;
+        }
+
+        .filter-section {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .filter-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .filter-group label {
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .filter-group input {
+            padding: 10px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 1em;
+        }
+
+        .filter-group input:focus {
+            outline: none;
+            border-color: #718096;
+        }
+
+        .filter-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .analisis-tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 25px;
+            border-bottom: 2px solid #e0e0e0;
+            flex-wrap: wrap;
+        }
+
+        .analisis-tab {
+            padding: 12px 24px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-size: 1em;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s ease;
+        }
+
+        .analisis-tab:hover {
+            color: #4a5568;
+        }
+
+        .analisis-tab.active {
+            color: #4a5568;
+            border-bottom-color: #4a5568;
+            font-weight: bold;
+        }
+
+        .analisis-content {
+            display: none;
+        }
+
+        .analisis-content.active {
+            display: block;
+        }
+
+        .metric-card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
+        }
+
+        .metric-card h3 {
+            margin-top: 0;
+            color: #333;
+            border-bottom: 3px solid #718096;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+
+        .metric-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .metric-item {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 4px solid #718096;
+        }
+
+        .metric-item-label {
+            font-size: 0.9em;
+            color: #666;
+            margin-bottom: 8px;
+        }
+
+        .metric-item-value {
+            font-size: 2em;
+            font-weight: bold;
+            color: #4a5568;
+        }
+
+        .table-container {
+            overflow-x: auto;
+            margin-top: 20px;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+        }
+
+        .data-table th,
+        .data-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .data-table th {
+            background: #f8f9fa;
+            font-weight: 600;
+            color: #333;
+            position: sticky;
+            top: 0;
+        }
+
+        .data-table tr:hover {
+            background: #f8f9fa;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 60px;
+            color: #666;
+        }
+
+        .error-message {
+            background: #fee;
+            color: #c33;
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 4px solid #c33;
+            margin: 20px 0;
+        }
+
+        /* Loss Tracking by Day Styles */
+        .loss-day-card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            margin-bottom: 25px;
+            overflow: hidden;
+        }
+
+        .loss-day-header {
+            background: linear-gradient(135deg, #4a5568 0%, #2d3748 100%);
+            color: white;
+            padding: 20px 25px;
+            font-size: 18px;
+            font-weight: 600;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .loss-day-content {
+            padding: 20px;
+        }
+
+        .loss-mo-card {
+            background: #f8f9fa;
+            border-left: 4px solid #4a5568;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 15px;
+        }
+
+        .loss-mo-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #dee2e6;
+        }
+
+        .loss-mo-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: #2d3748;
+        }
+
+        .loss-mo-sku {
+            font-size: 14px;
+            color: #6c757d;
+            margin-top: 5px;
+        }
+
+        .loss-mo-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .loss-details-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 15px;
+        }
+
+        .loss-detail-item {
+            background: white;
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid #dee2e6;
+        }
+
+        .loss-detail-label {
+            font-size: 12px;
+            color: #6c757d;
+            margin-bottom: 5px;
+        }
+
+        .loss-detail-value {
+            font-size: 16px;
+            font-weight: 600;
+            color: #2d3748;
+        }
+
+        .loss-detail-value.positive {
+            color: #28a745;
+        }
+
+        .loss-detail-value.negative {
+            color: #dc3545;
+        }
+
+        .loss-table-mini {
+            width: 100%;
+            margin-top: 15px;
+            font-size: 13px;
+        }
+
+        .loss-table-mini th,
+        .loss-table-mini td {
+            padding: 8px;
+            text-align: left;
+            border-bottom: 1px solid #dee2e6;
+        }
+
+        .loss-table-mini th {
+            background: #f8f9fa;
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .chart-container {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
+            min-height: 300px;
+        }
+
+        @media (max-width: 768px) {
+            .analisis-header {
+                flex-direction: column;
+                text-align: center;
+            }
+
+            .analisis-logo-container {
+                width: 90px;
+                height: 90px;
+                margin-right: 0;
+                margin-bottom: 15px;
+            }
+
+            .filter-row {
+                grid-template-columns: 1fr;
+            }
+
+            .analisis-tabs {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="analisis-container">
+        <div class="analisis-header">
+            <div class="analisis-logo-container">
+                <img src="logo.png" alt="Logo" class="analisis-logo-img">
+            </div>
+            <div class="analisis-header-content">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <h1>📊 Analisis Produksi</h1>
+                        <p style="margin: 5px 0 0 0; opacity: 0.9;">Analisis dan Perhitungan Performa Produksi</p>
+                    </div>
+                    <a href="index.html" class="back-button">
+                        ← Kembali
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filter Section -->
+        <div class="filter-section">
+            <div class="filter-row">
+                <div class="filter-group">
+                    <label for="startDate">Tanggal Mulai</label>
+                    <input type="date" id="startDate" value="">
+                </div>
+                <div class="filter-group">
+                    <label for="endDate">Tanggal Akhir</label>
+                    <input type="date" id="endDate" value="">
+                </div>
+            </div>
+            <div class="filter-actions">
+                <button class="btn btn-primary" onclick="loadAnalysis()">📊 Muat Analisis</button>
+                <button class="btn btn-secondary" onclick="resetFilters()">🔄 Reset</button>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="analisis-tabs">
+            <button class="analisis-tab active" onclick="switchTab('overview', this)">📈 Overview</button>
+            <button class="analisis-tab" onclick="switchTab('loss', this)">📉 Loss Tracking</button>
+            <button class="analisis-tab" onclick="switchTab('trace', this)">🔍 Trace Authenticity</button>
+            <button class="analisis-tab" onclick="switchTab('data', this)">📊 Data Tables</button>
+            <button class="analisis-tab" onclick="switchTab('authenticity', this)">🔐 API Authenticity</button>
+        </div>
+
+        <!-- Loading Indicator -->
+        <div id="loadingIndicator" class="loading">
+            <p>Memuat data analisis...</p>
+        </div>
+
+        <!-- Error Container -->
+        <div id="errorContainer" style="display: none;"></div>
+
+        <!-- Overview Tab -->
+        <div id="overviewTab" class="analisis-content active">
+            <div class="metric-card">
+                <h3>📊 Ringkasan Produksi</h3>
+                <div class="metric-grid" id="overviewMetrics"></div>
+                <div class="table-container">
+                    <table class="data-table" id="overviewTable">
+                        <thead>
+                            <tr>
+                                <th>Tanggal</th>
+                                <th>Total MO</th>
+                                <th>Total Leaders</th>
+                                <th>Start</th>
+                                <th>End</th>
+                                <th>Changeover</th>
+                            </tr>
+                        </thead>
+                        <tbody id="overviewTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loss Tracking Tab -->
+        <div id="lossTab" class="analisis-content">
+            <div class="metric-card">
+                <h3>📉 Loss Tracking Authenticity</h3>
+                <div style="margin-bottom: 20px;">
+                    <button class="btn btn-primary" onclick="syncMasterVendor()" style="margin-right: 10px;">🔄 Sync Master Vendor</button>
+                    <button class="btn btn-success" onclick="generateInputProd()" style="margin-right: 10px;">📊 Generate Input Prod</button>
+                    <button class="btn btn-warning" onclick="calculateAllLoss()">🧮 Calculate All Loss</button>
+                </div>
+                <div id="lossTrackingContainer">
+                    <!-- Data akan di-render di sini berdasarkan hari -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Trace Authenticity Tab -->
+        <div id="traceTab" class="analisis-content">
+            <div class="metric-card">
+                <h3>🔍 Trace Authenticity Number</h3>
+                <div class="filter-row" style="margin-bottom: 20px;">
+                    <div class="filter-group">
+                        <label for="traceMONumber">Nomor MO (Optional)</label>
+                        <input type="text" id="traceMONumber" placeholder="Masukkan nomor MO (opsional)">
+                    </div>
+                    <div class="filter-group">
+                        <label for="traceAuthenticity">Nomor Authenticity *</label>
+                        <input type="text" id="traceAuthenticity" placeholder="Masukkan nomor authenticity" required>
+                    </div>
+                    <div class="filter-actions">
+                        <button class="btn btn-primary" onclick="traceAuthenticity()">🔍 Trace</button>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table class="data-table" id="traceTable">
+                        <thead>
+                            <tr>
+                                <th>Source</th>
+                                <th>Roll</th>
+                                <th>Authenticity Label</th>
+                                <th>Marketing Code / Status</th>
+                                <th>Tanggal</th>
+                                <th>MO / Vendor</th>
+                                <th>Timestamp</th>
+                            </tr>
+                        </thead>
+                        <tbody id="traceTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Data Tables Tab -->
+        <div id="dataTab" class="analisis-content">
+            <div class="metric-card">
+                <h3>📊 Data Tables</h3>
+                <div style="margin-bottom: 20px;">
+                    <div class="filter-row">
+                        <div class="filter-group">
+                            <label>Pilih Tabel</label>
+                            <select id="dataTableSelect" onchange="switchDataTable()" style="padding: 8px; border: 1px solid #ddd; border-radius: 4px; width: 100%;">
+                                <option value="master-vendor">Master Vendor</option>
+                                <option value="master-vendor-auth">Master Vendor Auth</option>
+                                <option value="input-prod-auth">Input Production Auth</option>
+                                <option value="vendor-scan">Vendor Scan</option>
+                                <option value="final-scan">Final Scan</option>
+                            </select>
+                        </div>
+                        <div class="filter-group" id="filterNameGroup" style="display: none;">
+                            <label>Filter Nama</label>
+                            <input type="text" id="filterNameInput" placeholder="Cari nama..." onkeyup="filterDataTable()" style="padding: 8px; border: 1px solid #ddd; border-radius: 4px; width: 100%;">
+                        </div>
+                        <div class="filter-actions">
+                            <button class="btn btn-primary" onclick="loadDataTable()">🔄 Muat Data</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Master Vendor Table -->
+                <div id="masterVendorTable" class="data-table-container">
+                    <h4>Master Vendor</h4>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Roll</th>
+                                    <th>Authenticity Code</th>
+                                    <th>Marketing Code</th>
+                                    <th>Tanggal Kirim</th>
+                                    <th>Nama Vendor</th>
+                                    <th>Created At</th>
+                                </tr>
+                            </thead>
+                            <tbody id="masterVendorTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Master Vendor Auth Table -->
+                <div id="masterVendorAuthTable" class="data-table-container" style="display: none;">
+                    <h4>Master Vendor Auth</h4>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Roll</th>
+                                    <th>Authenticity (Qty)</th>
+                                    <th>Marketing Code</th>
+                                    <th>Tanggal Kirim</th>
+                                    <th>Nama Vendor</th>
+                                    <th>Created At</th>
+                                </tr>
+                            </thead>
+                            <tbody id="masterVendorAuthTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Input Production Auth Table -->
+                <div id="inputProdAuthTable" class="data-table-container" style="display: none;">
+                    <h4>Input Production Auth</h4>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>MO Number</th>
+                                    <th>SKU Name</th>
+                                    <th>Auth First</th>
+                                    <th>Auth Last</th>
+                                    <th>Quantity</th>
+                                    <th>First Scanned At</th>
+                                    <th>Last Scanned At</th>
+                                    <th>Production Leader</th>
+                                    <th>Roll Number</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inputProdAuthTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Vendor Scan Table -->
+                <div id="vendorScanTable" class="data-table-container" style="display: none;">
+                    <h4>Vendor Scan</h4>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>MO Number</th>
+                                    <th>Authenticity Label</th>
+                                    <th>Status</th>
+                                    <th>Scanned At</th>
+                                    <th>Created At</th>
+                                </tr>
+                            </thead>
+                            <tbody id="vendorScanTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Final Scan Table -->
+                <div id="finalScanTable" class="data-table-container" style="display: none;">
+                    <h4>Final Scan</h4>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>MO Number</th>
+                                    <th>SKU Name</th>
+                                    <th>Count Product</th>
+                                    <th>Scanned At</th>
+                                    <th>Created At</th>
+                                </tr>
+                            </thead>
+                            <tbody id="finalScanTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- API Authenticity Tab -->
+        <div id="authenticityTab" class="analisis-content" style="display: none;">
+            <div class="filter-section">
+                <h3>🔐 API Authenticity Query</h3>
+                <div class="filter-row">
+                    <div class="filter-group">
+                        <label>Query Type</label>
+                        <select id="authenticityQueryType" class="form-control">
+                            <option value="marketing_id">By Marketing ID</option>
+                            <option value="serial">By Serial</option>
+                            <option value="delivery_date">By Delivery Date</option>
+                            <option value="repacking">Repacking by Authenticity ID</option>
+                        </select>
+                    </div>
+                    <div class="filter-group" id="authenticityInputGroup">
+                        <label id="authenticityInputLabel">Marketing ID</label>
+                        <input type="text" id="authenticityInput" class="form-control" placeholder="Enter value">
+                    </div>
+                    <div class="filter-group" id="authenticitySourceGroup" style="display: none;">
+                        <label>Source</label>
+                        <input type="text" id="authenticitySource" class="form-control" value="WMS" placeholder="WMS or CRM">
+                    </div>
+                    <div class="filter-group">
+                        <label>Limit</label>
+                        <input type="number" id="authenticityLimit" class="form-control" value="10" min="1" max="100">
+                    </div>
+                    <div class="filter-group">
+                        <label>Page</label>
+                        <input type="number" id="authenticityPage" class="form-control" value="1" min="1">
+                    </div>
+                </div>
+                <div class="filter-row">
+                    <button class="btn-primary" onclick="queryAuthenticityAPI()">🔍 Query</button>
+                    <button class="btn-secondary" onclick="testAuthenticityConnection()">🔌 Test Connection</button>
+                </div>
+            </div>
+
+            <div id="authenticityResult" class="analisis-content" style="display: none;">
+                <h3>Query Result</h3>
+                <div id="authenticityResultContent" class="data-table-container"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="analisis.js"></script>
+</body>
+</html>
+

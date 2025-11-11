@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Production Relay - OEE System</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="logo-container">
+                <img src="logo.png" alt="Logo" class="logo-img">
+            </div>
+            <div class="header-content">
+                <h1>🏭 Production Relay System</h1>
+                <p class="subtitle">OEE Communication Relay</p>
+                <div class="status-bar">
+                    <span id="mqttStatus" class="status-indicator">MQTT: Checking...</span>
+                    <span id="dbStatus" class="status-indicator">Database: Connected</span>
+                </div>
+            </div>
+        </header>
+
+        <main>
+            <div class="action-buttons">
+                <button class="btn btn-primary" onclick="openModal('startModal')">
+                    📊 Mulai Produksi
+                </button>
+                <button class="btn btn-success" onclick="openModal('endModal')">
+                    ✅ Akhiri Produksi
+                </button>
+                <button class="btn btn-warning" onclick="openModal('changeoverModal')">
+                    🔄 Changeover
+                </button>
+                <a href="analisis.html" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center;">
+                    📈 Analisis Produksi
+                </a>
+            </div>
+
+            <div class="history-section">
+                <h2>📅 Riwayat Produksi</h2>
+                <div class="history-controls">
+                    <button class="tab-btn active" onclick="loadHistoryByDate()" id="byDateBtn">
+                        📅 Per Hari
+                    </button>
+                    <div class="tab-btn-group">
+                        <button class="tab-btn" onclick="showTypeSelector()" id="byTypeBtn">
+                            📋 Per Tipe
+                        </button>
+                        <div id="typeSelector" class="type-selector" style="display: none;">
+                            <button class="type-option" onclick="loadHistoryByType('start')">📊 Start</button>
+                            <button class="type-option" onclick="loadHistoryByType('end')">✅ End</button>
+                            <button class="type-option" onclick="loadHistoryByType('changeover')">🔄 Changeover</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="historyContent" class="history-content"></div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Start Production Modal -->
+    <div id="startModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>📊 Mulai Produksi</h2>
+                <span class="close" onclick="closeModal('startModal')">&times;</span>
+            </div>
+            <form id="startForm" onsubmit="submitStartProduction(event)">
+                <div class="form-group">
+                    <label for="startLeader">Nama Production Leader *</label>
+                    <input type="text" id="startLeader" name="production_leader" required>
+                </div>
+                <div class="form-group">
+                    <label for="startMO">Nomor MO *</label>
+                    <div style="position: relative;">
+                        <input type="text" id="startMO" name="mo_number" required 
+                               autocomplete="off" 
+                               placeholder="Cari atau pilih MO..."
+                               oninput="searchMO('startMO', 'startSKU', 'startAuth')">
+                        <div id="startMOSuggestions" class="suggestions-dropdown" style="display: none;"></div>
+                    </div>
+                    <small>Mulai ketik untuk mencari MO dari warehouse</small>
+                    <button type="button" class="btn btn-sm" onclick="loadMOList('startMO', 'startSKU', 'startAuth')" 
+                            style="margin-top: 5px; padding: 5px 10px; font-size: 12px;">
+                        🔄 Refresh MO List
+                    </button>
+                </div>
+                <div class="form-group">
+                    <label for="startSKU">Nama SKU *</label>
+                    <input type="text" id="startSKU" name="sku_name" required readonly 
+                           style="background-color: #f5f5f5;">
+                    <small>SKU akan terisi otomatis setelah memilih MO</small>
+                </div>
+                <div class="form-group">
+                    <label for="startAuth">Angka Authenticity Pertama *</label>
+                    <input type="text" id="startAuth" name="authenticity_first" required>
+                </div>
+                <div class="form-group">
+                    <label for="startRoll">Roll Number (Locked)</label>
+                    <input type="number" id="startRoll" name="roll_number" value="1" readonly>
+                    <small>Roll number terkunci di angka 1 untuk mulai produksi</small>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('startModal')">Batal</button>
+                    <button type="submit" class="btn btn-primary">Kirim</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- End Production Modal -->
+    <div id="endModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>✅ Akhiri Produksi</h2>
+                <span class="close" onclick="closeModal('endModal')">&times;</span>
+            </div>
+            <form id="endForm" onsubmit="submitEndProduction(event)">
+                <div class="form-group">
+                    <label for="endLeader">Nama Production Leader *</label>
+                    <input type="text" id="endLeader" name="production_leader" required>
+                </div>
+                <div class="form-group">
+                    <label for="endMO">Nomor MO *</label>
+                    <div style="position: relative;">
+                        <input type="text" id="endMO" name="mo_number" required 
+                               autocomplete="off" 
+                               placeholder="Cari atau pilih MO..."
+                               oninput="searchMO('endMO', 'endSKU', null)">
+                        <div id="endMOSuggestions" class="suggestions-dropdown" style="display: none;"></div>
+                    </div>
+                    <small>Mulai ketik untuk mencari MO dari warehouse</small>
+                    <button type="button" class="btn btn-sm" onclick="loadMOList('endMO', 'endSKU', null)" 
+                            style="margin-top: 5px; padding: 5px 10px; font-size: 12px;">
+                        🔄 Refresh MO List
+                    </button>
+                </div>
+                <div class="form-group">
+                    <label for="endSKU">Nama SKU *</label>
+                    <input type="text" id="endSKU" name="sku_name" required readonly 
+                           style="background-color: #f5f5f5;">
+                    <small>SKU akan terisi otomatis setelah memilih MO</small>
+                </div>
+                <div class="form-group">
+                    <label for="endAuth">Angka Authenticity Terakhir *</label>
+                    <input type="text" id="endAuth" name="authenticity_last" required>
+                </div>
+                <div class="form-group">
+                    <label for="endRoll">Roll Number Tidak Digunakan *</label>
+                    <input type="number" id="endRoll" name="roll_number" required min="1">
+                    <small>Masukkan angka roll yang tidak digunakan oleh produksi</small>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('endModal')">Batal</button>
+                    <button type="submit" class="btn btn-success">Kirim</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Changeover Modal -->
+    <div id="changeoverModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>🔄 Changeover</h2>
+                <span class="close" onclick="closeModal('changeoverModal')">&times;</span>
+            </div>
+            <form id="changeoverForm" onsubmit="submitChangeover(event)">
+                <div class="form-group">
+                    <label for="changeoverPreviousMO">Pilih MO Number Sebelumnya *</label>
+                    <select id="changeoverPreviousMO" name="previous_mo_number" required onchange="loadPreviousProductionInfo()">
+                        <option value="">-- Pilih MO Number --</option>
+                    </select>
+                    <small>Pilih produksi sebelumnya yang sudah selesai</small>
+                </div>
+                <div class="form-group" id="previousInfoGroup" style="display: none;">
+                    <div class="info-box">
+                        <strong>Info Produksi Sebelumnya:</strong>
+                        <p id="previousInfo">-</p>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="changeoverLeader">Nama Production Leader</label>
+                    <input type="text" id="changeoverLeader" name="production_leader">
+                </div>
+                <div class="form-group">
+                    <label for="changeoverNewMO">Nomor MO Baru *</label>
+                    <input type="text" id="changeoverNewMO" name="new_mo_number" required>
+                    <small>MO number untuk produksi baru (harus berbeda dari sebelumnya)</small>
+                </div>
+                <div class="form-group">
+                    <label for="changeoverNewSKU">Nama SKU Baru *</label>
+                    <input type="text" id="changeoverNewSKU" name="new_sku_name" required>
+                    <small>SKU untuk produksi baru</small>
+                </div>
+                <div class="form-group">
+                    <label for="changeoverAuth">Authenticity Awal yang Akan Digunakan *</label>
+                    <input type="text" id="changeoverAuth" name="authenticity_initial" required>
+                    <small>Otomatis diisi dari authenticity terakhir produksi sebelumnya (dapat diubah manual)</small>
+                    <button type="button" class="btn-small" onclick="loadLastAuthenticity()" style="margin-top: 5px;">
+                        🔄 Refresh dari Produksi Sebelumnya
+                    </button>
+                </div>
+                <div class="form-group">
+                    <label for="changeoverRoll">Roll Number *</label>
+                    <input type="number" id="changeoverRoll" name="roll_number" required min="1">
+                    <small id="rollHelpText">Masukkan roll number yang akan digunakan. Jika produksi sebelumnya menggunakan lebih dari 1 roll, pilih roll yang sesuai.</small>
+                    <div id="rollsInfo" style="margin-top: 5px; font-size: 0.9em; color: #666;"></div>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('changeoverModal')">Batal</button>
+                    <button type="submit" class="btn btn-warning">Lakukan Changeover</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="toast"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
+
